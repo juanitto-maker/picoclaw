@@ -26,6 +26,7 @@ Examples:
   picoclaw model gpt-5.2           # Set gpt-5.2 as default
   picoclaw model claude-sonnet-4.6 # Set claude-sonnet-4.6 as default
   picoclaw model local-model       # Set local VLLM server as default
+  picoclaw model cascade           # Show cascade failover status
 
 Note: 'local-model' is a special value for using a local VLLM server
 (running at localhost:8000 by default) which does not require an API key.`,
@@ -50,6 +51,8 @@ Note: 'local-model' is a special value for using a local VLLM server
 			return setDefaultModel(configPath, cfg, modelName)
 		},
 	}
+
+	cmd.AddCommand(NewCascadeCommand())
 
 	return cmd
 }

@@ -109,6 +109,9 @@ func NewAgentLoop(
 	msgBus *bus.MessageBus,
 	provider providers.LLMProvider,
 ) *AgentLoop {
+	// Wrap provider with cascade failover if model_cascade is configured.
+	provider = wrapWithCascadeIfConfigured(cfg, msgBus, provider)
+
 	registry := NewAgentRegistry(cfg, provider)
 
 	// Set up shared fallback chain
@@ -908,6 +911,9 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	if cfg == nil {
 		return fmt.Errorf("config cannot be nil")
 	}
+
+	// Wrap provider with cascade failover if configured.
+	provider = wrapWithCascadeIfConfigured(cfg, al.bus, provider)
 
 	// Create new registry with updated config and provider
 	// Wrap in defer/recover to handle any panics gracefully

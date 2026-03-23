@@ -264,6 +264,11 @@ type ToolFeedbackConfig struct {
 	MaxArgsLength int  `json:"max_args_length" env:"PICOCLAW_AGENTS_DEFAULTS_TOOL_FEEDBACK_MAX_ARGS_LENGTH"`
 }
 
+// CascadeModelEntry represents one model in the cascade chain.
+type CascadeModelEntry struct {
+	ModelName string `json:"model_name"`
+}
+
 type AgentDefaults struct {
 	Workspace                 string             `json:"workspace"                       env:"PICOCLAW_AGENTS_DEFAULTS_WORKSPACE"`
 	RestrictToWorkspace       bool               `json:"restrict_to_workspace"           env:"PICOCLAW_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE"`
@@ -272,6 +277,9 @@ type AgentDefaults struct {
 	ModelName                 string             `json:"model_name"                      env:"PICOCLAW_AGENTS_DEFAULTS_MODEL_NAME"`
 	Model                     string             `json:"model,omitempty"                 env:"PICOCLAW_AGENTS_DEFAULTS_MODEL"` // Deprecated: use model_name instead
 	ModelFallbacks            []string           `json:"model_fallbacks,omitempty"`
+	ModelCascade              []CascadeModelEntry `json:"model_cascade,omitempty"`
+	CascadeNotify             bool               `json:"cascade_notify,omitempty"        env:"PICOCLAW_AGENTS_DEFAULTS_CASCADE_NOTIFY"`
+	CascadeCooldownMinutes    int                `json:"cascade_cooldown_minutes,omitempty" env:"PICOCLAW_AGENTS_DEFAULTS_CASCADE_COOLDOWN_MINUTES"`
 	ImageModel                string             `json:"image_model,omitempty"           env:"PICOCLAW_AGENTS_DEFAULTS_IMAGE_MODEL"`
 	ImageModelFallbacks       []string           `json:"image_model_fallbacks,omitempty"`
 	MaxTokens                 int                `json:"max_tokens"                      env:"PICOCLAW_AGENTS_DEFAULTS_MAX_TOKENS"`
@@ -286,6 +294,14 @@ type AgentDefaults struct {
 	SubTurn                   SubTurnConfig      `json:"subturn"                                                                                     envPrefix:"PICOCLAW_AGENTS_DEFAULTS_SUBTURN_"`
 	ToolFeedback              ToolFeedbackConfig `json:"tool_feedback,omitempty"`
 	LogLevel                  string             `json:"log_level,omitempty"             env:"PICOCLAW_LOG_LEVEL"`
+}
+
+// GetCascadeCooldown returns the cascade cooldown duration, defaulting to 30 minutes.
+func (d *AgentDefaults) GetCascadeCooldown() int {
+	if d.CascadeCooldownMinutes > 0 {
+		return d.CascadeCooldownMinutes
+	}
+	return 30
 }
 
 const (
