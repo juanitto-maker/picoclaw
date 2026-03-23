@@ -559,6 +559,19 @@
       "approval_timeout_ms": 60000
     }
   },
+  "security": {
+    "secret_scrubber": true,
+    "scrub_patterns": ["api_key", "token", "password", "secret"],
+    "allow_from_only": true,
+    "log_commands": true,
+    "max_output_size_kb": 100,
+    "exec_allowlist": [],
+    "privacy": {
+      "no_log_messages": false,
+      "memory_encrypt": false,
+      "ephemeral_sessions": false
+    }
+  },
   "gateway": {
     "host": "127.0.0.1",
     "port": 18790,

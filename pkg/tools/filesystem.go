@@ -839,7 +839,8 @@ func buildFs(workspace string, restrict bool, patterns []*regexp.Regexp) fileSys
 	return sandbox
 }
 
-// Helper to get a safe relative path for os.Root usage
+// Helper to get a safe relative path for os.Root usage.
+// Resolves symlinks to prevent traversal via symlink targets pointing outside workspace.
 func getSafeRelPath(workspace, path string) (string, error) {
 	if workspace == "" {
 		return "", fmt.Errorf("workspace is not defined")
@@ -857,6 +858,31 @@ func getSafeRelPath(workspace, path string) (string, error) {
 	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("path escapes workspace: %s", path)
 	}
+
+	// Check for path traversal patterns in individual components
+	for _, component := range strings.Split(rel, string(filepath.Separator)) {
+		if component == ".." {
+			return "", fmt.Errorf("path traversal detected: %s", path)
+		}
+	}
+
+	// Resolve symlinks within workspace and verify target stays inside
+	absPath := filepath.Join(workspace, rel)
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err == nil {
+		// Symlink resolved — check the resolved path is within workspace
+		absWorkspace, _ := filepath.Abs(workspace)
+		wsResolved, wsErr := filepath.EvalSymlinks(absWorkspace)
+		if wsErr == nil {
+			absWorkspace = wsResolved
+		}
+		resolvedRel, relErr := filepath.Rel(absWorkspace, resolved)
+		if relErr != nil || !filepath.IsLocal(resolvedRel) {
+			return "", fmt.Errorf("access denied: symlink resolves outside workspace")
+		}
+	}
+	// If EvalSymlinks fails (e.g., file doesn't exist yet), the os.Root
+	// sandbox will handle containment at open time.
 
 	return rel, nil
 }

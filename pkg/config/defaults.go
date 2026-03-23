@@ -202,6 +202,18 @@ func DefaultConfig() *Config {
 				ApprovalTimeoutMS:    60000,
 			},
 		},
+		Security: SecurityConfig{
+			SecretScrubber:  true,
+			ScrubPatterns:   []string{"api_key", "token", "password", "secret"},
+			AllowFromOnly:   true,
+			LogCommands:     true,
+			MaxOutputSizeKB: 100,
+			Privacy: PrivacyConfig{
+				NoLogMessages:     false,
+				MemoryEncrypt:     false,
+				EphemeralSessions: false,
+			},
+		},
 		Providers: ProvidersConfig{
 			OpenAI: OpenAIProviderConfig{WebSearch: true},
 		},

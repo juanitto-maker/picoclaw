@@ -843,3 +843,107 @@ func TestReadFileTool_OffsetBeyondEOF(t *testing.T) {
 		t.Errorf("The message %q was expected, obtained: %q", expectedMsg, result.ForLLM)
 	}
 }
+
+// --- Path Traversal Prevention Tests ---
+
+func TestGetSafeRelPath_BlocksTraversal(t *testing.T) {
+	workspace := t.TempDir()
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"direct traversal", "../../../etc/passwd"},
+		{"encoded traversal", "subdir/../../etc/passwd"},
+		{"absolute traversal", "/etc/passwd"},
+		{"mixed traversal", "data/../../../etc/shadow"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := getSafeRelPath(workspace, tc.path)
+			assert.Error(t, err, "path traversal should be blocked: %s", tc.path)
+		})
+	}
+}
+
+func TestGetSafeRelPath_AllowsValidPaths(t *testing.T) {
+	workspace := t.TempDir()
+
+	// Create some subdirectories
+	subDir := filepath.Join(workspace, "data", "files")
+	os.MkdirAll(subDir, 0o755)
+	os.WriteFile(filepath.Join(subDir, "test.txt"), []byte("test"), 0o644)
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"simple file", "test.txt"},
+		{"nested file", "data/files/test.txt"},
+		{"absolute within workspace", filepath.Join(workspace, "data", "files", "test.txt")},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rel, err := getSafeRelPath(workspace, tc.path)
+			assert.NoError(t, err, "valid path should be allowed: %s", tc.path)
+			assert.True(t, filepath.IsLocal(rel), "result should be local: %s", rel)
+		})
+	}
+}
+
+func TestGetSafeRelPath_BlocksSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	os.MkdirAll(workspace, 0o755)
+
+	// Create a secret file outside workspace
+	outsideDir := filepath.Join(root, "secrets")
+	os.MkdirAll(outsideDir, 0o755)
+	os.WriteFile(filepath.Join(outsideDir, "password.txt"), []byte("secret123"), 0o644)
+
+	// Create a symlink inside workspace pointing outside
+	symlink := filepath.Join(workspace, "evil_link")
+	err := os.Symlink(outsideDir, symlink)
+	if err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	_, err = getSafeRelPath(workspace, filepath.Join(symlink, "password.txt"))
+	assert.Error(t, err, "symlink escape should be blocked")
+	assert.Contains(t, err.Error(), "symlink resolves outside workspace")
+}
+
+func TestReadFile_PathTraversal_EtcPasswd(t *testing.T) {
+	workspace := t.TempDir()
+	tool := NewReadFileTool(workspace, true, MaxReadFileSize)
+
+	// Try various path traversal attempts
+	attacks := []string{
+		"../../../etc/passwd",
+		"data/../../../../../../etc/passwd",
+		"/etc/passwd",
+	}
+
+	for _, attack := range attacks {
+		t.Run(attack, func(t *testing.T) {
+			result := tool.Execute(context.Background(), map[string]any{
+				"path": attack,
+			})
+			assert.True(t, result.IsError, "path traversal attack should be blocked: %s", attack)
+		})
+	}
+}
+
+func TestWriteFile_PathTraversal_Blocked(t *testing.T) {
+	workspace := t.TempDir()
+	tool := NewWriteFileTool(workspace, true)
+
+	result := tool.Execute(context.Background(), map[string]any{
+		"path":      "../../../tmp/evil.txt",
+		"content":   "malicious content",
+		"overwrite": true,
+	})
+	assert.True(t, result.IsError, "path traversal write should be blocked")
+}

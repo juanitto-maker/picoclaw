@@ -16,6 +16,7 @@ import (
 	"github.com/sipeed/picoclaw/pkg/identity"
 	"github.com/sipeed/picoclaw/pkg/logger"
 	"github.com/sipeed/picoclaw/pkg/media"
+	"github.com/sipeed/picoclaw/pkg/security"
 )
 
 var (
@@ -75,6 +76,11 @@ func WithReasoningChannelID(id string) BaseChannelOption {
 	return func(c *BaseChannel) { c.reasoningChannelID = id }
 }
 
+// WithRateLimiter sets the per-user rate limiter for this channel.
+func WithRateLimiter(rl *security.UserRateLimit) BaseChannelOption {
+	return func(c *BaseChannel) { c.rateLimiter = rl }
+}
+
 // MessageLengthProvider is an opt-in interface that channels implement
 // to advertise their maximum message length. The Manager uses this via
 // type assertion to decide whether to split outbound messages.
@@ -94,6 +100,7 @@ type BaseChannel struct {
 	placeholderRecorder PlaceholderRecorder
 	owner               Channel // the concrete channel that embeds this BaseChannel
 	reasoningChannelID  string
+	rateLimiter         *security.UserRateLimit
 }
 
 func NewBaseChannel(
@@ -186,6 +193,7 @@ func (c *BaseChannel) IsAllowed(senderID string) bool {
 		userPart = senderID[idx+1:]
 	}
 
+	matched := false
 	for _, allowed := range c.allowList {
 		// Strip leading "@" from allowed value for username matching
 		trimmed := strings.TrimPrefix(allowed, "@")
@@ -205,11 +213,22 @@ func (c *BaseChannel) IsAllowed(senderID string) bool {
 			idPart == allowedID ||
 			(allowedUser != "" && senderID == allowedUser) ||
 			(userPart != "" && (userPart == allowed || userPart == trimmed || userPart == allowedUser)) {
-			return true
+			matched = true
+			break
 		}
 	}
 
-	return false
+	if !matched {
+		return false
+	}
+
+	// Check per-user rate limit
+	if c.rateLimiter != nil && !c.rateLimiter.Allow(idPart) {
+		logger.WarnCF(c.name, "Rate limit exceeded for user", map[string]any{"user_id": idPart})
+		return false
+	}
+
+	return true
 }
 
 // IsAllowedSender checks whether a structured SenderInfo is permitted by the allow-list.
@@ -220,13 +239,25 @@ func (c *BaseChannel) IsAllowedSender(sender bus.SenderInfo) bool {
 		return true
 	}
 
+	matched := false
 	for _, allowed := range c.allowList {
 		if identity.MatchAllowed(sender, allowed) {
-			return true
+			matched = true
+			break
 		}
 	}
 
-	return false
+	if !matched {
+		return false
+	}
+
+	// Check per-user rate limit
+	if c.rateLimiter != nil && sender.PlatformID != "" && !c.rateLimiter.Allow(sender.PlatformID) {
+		logger.WarnCF(c.name, "Rate limit exceeded for user", map[string]any{"user_id": sender.PlatformID})
+		return false
+	}
+
+	return true
 }
 
 func (c *BaseChannel) HandleMessage(

@@ -89,6 +89,7 @@ type Config struct {
 	Heartbeat HeartbeatConfig `json:"heartbeat"`
 	Devices   DevicesConfig   `json:"devices"`
 	Voice     VoiceConfig     `json:"voice"`
+	Security  SecurityConfig  `json:"security,omitempty"`
 	// BuildInfo contains build-time version information
 	BuildInfo BuildInfo `json:"build_info,omitempty"`
 }
@@ -606,6 +607,45 @@ type DevicesConfig struct {
 type VoiceConfig struct {
 	ModelName         string `json:"model_name,omitempty" env:"PICOCLAW_VOICE_MODEL_NAME"`
 	EchoTranscription bool   `json:"echo_transcription"   env:"PICOCLAW_VOICE_ECHO_TRANSCRIPTION"`
+}
+
+// SecurityConfig controls security hardening features.
+type SecurityConfig struct {
+	SecretScrubber   bool     `json:"secret_scrubber"              env:"PICOCLAW_SECURITY_SECRET_SCRUBBER"`
+	ScrubPatterns    []string `json:"scrub_patterns,omitempty"     env:"PICOCLAW_SECURITY_SCRUB_PATTERNS"`
+	AllowFromOnly    bool     `json:"allow_from_only"              env:"PICOCLAW_SECURITY_ALLOW_FROM_ONLY"`
+	LogCommands      bool     `json:"log_commands"                 env:"PICOCLAW_SECURITY_LOG_COMMANDS"`
+	MaxOutputSizeKB  int      `json:"max_output_size_kb,omitempty" env:"PICOCLAW_SECURITY_MAX_OUTPUT_SIZE_KB"`
+	ExecAllowlist    []string `json:"exec_allowlist,omitempty"     env:"PICOCLAW_SECURITY_EXEC_ALLOWLIST"`
+	Privacy          PrivacyConfig `json:"privacy,omitempty"`
+}
+
+// PrivacyConfig controls privacy-related features.
+type PrivacyConfig struct {
+	NoLogMessages     bool `json:"no_log_messages"     env:"PICOCLAW_SECURITY_PRIVACY_NO_LOG_MESSAGES"`
+	MemoryEncrypt     bool `json:"memory_encrypt"      env:"PICOCLAW_SECURITY_PRIVACY_MEMORY_ENCRYPT"`
+	EphemeralSessions bool `json:"ephemeral_sessions"  env:"PICOCLAW_SECURITY_PRIVACY_EPHEMERAL_SESSIONS"`
+}
+
+// AllowFromEntry represents an authorized user with optional rate limiting.
+type AllowFromEntry struct {
+	ID     string `json:"id"`
+	MaxRPM int    `json:"max_rpm,omitempty"`
+}
+
+// ParseAllowFromRateLimits extracts per-user rate limits from an allow_from list.
+// Entries can be plain strings (no rate limit) or JSON objects with "id" and "max_rpm".
+// Returns a map of user ID -> max requests per minute for users with rate limits.
+func ParseAllowFromRateLimits(allowFrom FlexibleStringSlice) map[string]int {
+	limits := make(map[string]int)
+	for _, entry := range allowFrom {
+		// Try parsing as JSON object: {"id": "123", "max_rpm": 20}
+		var parsed AllowFromEntry
+		if err := json.Unmarshal([]byte(entry), &parsed); err == nil && parsed.ID != "" && parsed.MaxRPM > 0 {
+			limits[parsed.ID] = parsed.MaxRPM
+		}
+	}
+	return limits
 }
 
 type ProvidersConfig struct {

@@ -23,6 +23,7 @@ import (
 	"github.com/sipeed/picoclaw/pkg/health"
 	"github.com/sipeed/picoclaw/pkg/logger"
 	"github.com/sipeed/picoclaw/pkg/media"
+	"github.com/sipeed/picoclaw/pkg/security"
 )
 
 const (
@@ -91,6 +92,7 @@ type Manager struct {
 	reactionUndos sync.Map          // "channel:chatID" → reactionEntry
 	streamActive  sync.Map          // "channel:chatID" → true (set when streamer.Finalize sent the message)
 	channelHashes map[string]string // channel name → config hash
+	scrubber      *security.Scrubber
 }
 
 type asyncTask struct {
@@ -214,6 +216,7 @@ func NewManager(cfg *config.Config, messageBus *bus.MessageBus, store media.Medi
 		config:        cfg,
 		mediaStore:    store,
 		channelHashes: make(map[string]string),
+		scrubber:      security.NewScrubber(cfg.Security.SecretScrubber, cfg.Security.ScrubPatterns),
 	}
 
 	// Register as streaming delegate so the agent loop can obtain streamers
@@ -620,6 +623,11 @@ func (m *Manager) runWorker(ctx context.Context, name string, w *channelWorker) 
 //   - ErrRateLimit: fixed delay retry
 //   - ErrTemporary / unknown: exponential backoff retry
 func (m *Manager) sendWithRetry(ctx context.Context, name string, w *channelWorker, msg bus.OutboundMessage) {
+	// Scrub secrets from outbound content before sending to any channel
+	if m.scrubber != nil {
+		msg.Content = m.scrubber.Scrub(msg.Content)
+	}
+
 	// Rate limit: wait for token
 	if err := w.limiter.Wait(ctx); err != nil {
 		// ctx canceled, shutting down

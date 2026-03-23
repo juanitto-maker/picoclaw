@@ -15,6 +15,7 @@ import (
 
 	"github.com/sipeed/picoclaw/pkg/config"
 	"github.com/sipeed/picoclaw/pkg/constants"
+	"github.com/sipeed/picoclaw/pkg/security"
 )
 
 type ExecTool struct {
@@ -26,6 +27,8 @@ type ExecTool struct {
 	allowedPathPatterns []*regexp.Regexp
 	restrictToWorkspace bool
 	allowRemote         bool
+	auditLogger         *security.AuditLogger
+	maxOutputSizeKB     int
 }
 
 var (
@@ -77,6 +80,12 @@ var (
 		regexp.MustCompile(`\bssh\b.*@`),
 		regexp.MustCompile(`\beval\b`),
 		regexp.MustCompile(`\bsource\s+.*\.sh\b`),
+		// Additional hardened deny patterns
+		regexp.MustCompile(`\brm\s+-rf\s+/\s*$`),          // rm -rf /
+		regexp.MustCompile(`\bchmod\s+777\s+/`),           // chmod 777 /
+		regexp.MustCompile(`\bmkfs\b`),                     // mkfs (any variant)
+		regexp.MustCompile(`\bdd\s+if=`),                   // dd if= (disk overwrite)
+		regexp.MustCompile(`:\(\)\s*\{[^}]*\|[^}]*&\s*\}`), // fork bomb variants
 	}
 
 	// absolutePathPattern matches absolute file paths in commands (Unix and Windows).
@@ -150,6 +159,29 @@ func NewExecToolWithConfig(
 		timeout = time.Duration(config.Tools.Exec.TimeoutSeconds) * time.Second
 	}
 
+	var auditLog *security.AuditLogger
+	maxOutputKB := 0
+	if config != nil {
+		// Set up audit logging for exec calls
+		if config.Security.LogCommands {
+			homeDir, _ := os.UserHomeDir()
+			auditPath := filepath.Join(homeDir, ".picoclaw", "audit.log")
+			auditLog = security.NewAuditLogger(auditPath, true)
+		}
+		maxOutputKB = config.Security.MaxOutputSizeKB
+
+		// Set up exec allowlist mode from security config
+		if len(config.Security.ExecAllowlist) > 0 {
+			for _, pattern := range config.Security.ExecAllowlist {
+				re, err := regexp.Compile(pattern)
+				if err != nil {
+					return nil, fmt.Errorf("invalid exec_allowlist pattern %q: %w", pattern, err)
+				}
+				customAllowPatterns = append(customAllowPatterns, re)
+			}
+		}
+	}
+
 	return &ExecTool{
 		workingDir:          workingDir,
 		timeout:             timeout,
@@ -159,6 +191,8 @@ func NewExecToolWithConfig(
 		allowedPathPatterns: allowedPathPatterns,
 		restrictToWorkspace: restrict,
 		allowRemote:         allowRemote,
+		auditLogger:         auditLog,
+		maxOutputSizeKB:     maxOutputKB,
 	}, nil
 }
 
@@ -227,6 +261,9 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 	}
 
 	if guardError := t.guardCommand(command, cwd); guardError != "" {
+		if t.auditLogger != nil {
+			t.auditLogger.LogExec(command, cwd, "BLOCKED: "+guardError)
+		}
 		return ErrorResult(guardError)
 	}
 
@@ -341,9 +378,22 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 		output = "(no output)"
 	}
 
+	// Apply max output size from security config (KB), falling back to default 10KB
 	maxLen := 10000
+	if t.maxOutputSizeKB > 0 {
+		maxLen = t.maxOutputSizeKB * 1024
+	}
 	if len(output) > maxLen {
 		output = output[:maxLen] + fmt.Sprintf("\n... (truncated, %d more chars)", len(output)-maxLen)
+	}
+
+	// Audit log the exec result
+	if t.auditLogger != nil {
+		outcome := "OK"
+		if err != nil {
+			outcome = "ERROR"
+		}
+		t.auditLogger.LogExec(command, cwd, outcome)
 	}
 
 	if err != nil {

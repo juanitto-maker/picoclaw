@@ -27,6 +27,7 @@ import (
 	"github.com/sipeed/picoclaw/pkg/media"
 	"github.com/sipeed/picoclaw/pkg/providers"
 	"github.com/sipeed/picoclaw/pkg/routing"
+	"github.com/sipeed/picoclaw/pkg/security"
 	"github.com/sipeed/picoclaw/pkg/skills"
 	"github.com/sipeed/picoclaw/pkg/state"
 	"github.com/sipeed/picoclaw/pkg/tools"
@@ -67,6 +68,7 @@ type AgentLoop struct {
 	activeRequests sync.WaitGroup
 
 	reloadFunc func() error
+	scrubber   *security.Scrubber
 }
 
 // processOptions configures how a message is processed
@@ -133,6 +135,7 @@ func NewAgentLoop(
 		fallback:    fallbackChain,
 		cmdRegistry: commands.NewRegistry(commands.BuiltinDefinitions()),
 		steering:    newSteeringQueue(parseSteeringMode(cfg.Agents.Defaults.SteeringMode)),
+		scrubber:    security.NewScrubber(cfg.Security.SecretScrubber, cfg.Security.ScrubPatterns),
 	}
 	al.hooks = NewHookManager(eventBus)
 	configureHookManagerFromConfig(al.hooks, cfg)
@@ -1890,6 +1893,16 @@ turnLoop:
 				return fbResult.Response, nil
 			}
 			return ts.agent.Provider.Chat(providerCtx, messagesForCall, toolDefsForCall, llmModel, llmOpts)
+		}
+
+		// Scrub secrets from messages before sending to LLM
+		if al.scrubber != nil && al.scrubber.IsEnabled() {
+			scrubbed := make([]providers.Message, len(callMessages))
+			copy(scrubbed, callMessages)
+			for i := range scrubbed {
+				scrubbed[i].Content = al.scrubber.Scrub(scrubbed[i].Content)
+			}
+			callMessages = scrubbed
 		}
 
 		var response *providers.LLMResponse
